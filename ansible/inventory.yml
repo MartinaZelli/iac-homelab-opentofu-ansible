@@ -49,4 +49,3 @@ all:
     ansible_ssh_common_args: '-o StrictHostKeyChecking=accept-new'
     ansible_python_interpreter: /usr/bin/python3
     StrictHostKeyChecking: accept-new
-
