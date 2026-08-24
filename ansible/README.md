@@ -1,4 +1,4 @@
-# Infrastruttura: stack applicativo dietro un bastion host con identità Active Directory
+# Fase 2 — Configurazione: Active Directory, bastion host e stack applicativo
 
 Automazione Ansible per il deployment di un'architettura a più nodi (MySQL, app
 FastAPI in Docker, load balancer HAProxy) su Ubuntu 24.04, protetta da un **bastion
@@ -7,9 +7,10 @@ accedono con la loro identità di dominio, i nodi interni sono raggiungibili sol
 attraverso il bastion, e il single sign-on Kerberos permette di saltare dal bastion
 ai nodi senza ridigitare credenziali.
 
-> Il provisioning delle VM (libvirt/KVM) è gestito da un repository Terraform separato
-> (`terraform_exercise`). Questo repository si occupa della **configurazione** — con
-> l'eccezione del ruolo `domain_controller`, che sa ricostruire il DC da zero (vedi sotto).
+> **Fase 2 di 2.** Il provisioning delle VM (libvirt/KVM) e' la [fase 1](../terraform/),
+> nella cartella accanto; qui si fa la **configurazione** — con l'eccezione del ruolo
+> `domain_controller`, che sa ricostruire il DC da zero (vedi sotto).
+> Il quadro d'insieme e' nel [README di radice](../README.md).
 
 ## I quattro pilastri
 
@@ -23,9 +24,9 @@ ai nodi senza ridigitare credenziali.
 > Un **orchestratore** `site.yml` (via `site.sh`) esegue in ordine base → identità →
 > stack → firewall con un solo comando. Vedi *Procedure di avvio*.
 
-> Il **layer LDAP** (OpenLDAP + SSSD), ramo di studio, è stato spostato sul branch
-> dedicato `feature/ldap` e **rimosso da questo branch**. Restano solo alcuni documenti
-> di riferimento in `docs/`.
+> Il **layer LDAP** (OpenLDAP + SSSD) era un ramo di studio propedeutico ad AD, poi
+> rimosso da `main`. Vive sul branch [`studio/openldap`](../../../tree/studio/openldap),
+> che ne conserva i ruoli funzionanti; in `docs/` restano i documenti di riferimento.
 
 ---
 
@@ -473,7 +474,6 @@ ssh menu-lb 'sudo haproxy -c -f /etc/haproxy/haproxy.cfg; sudo ss -tlnp | grep -
 - **Passphrase della chiave** `id_archvm`: assente; da valutare per l'hardening.
 - **IP admin DHCP**: il paracadute opzionale usa l'IP del PC (`.23`), dinamico via DHCP —
   verificare che corrisponda prima di usarlo (o riservarlo sul router).
-- **Merge** `feature/bastion-host` → `main` (su questo repo e sul Terraform) quando stabile.
 - **`app2`**: riattivarla (RAM permettendo) in inventory + Terraform; il backend HAProxy
   la include in automatico (il template cicla su `app_servers`).
 - **Migrare `.env` → group_vars/Vault**: eliminerebbe i wrapper e il caricamento manuale.

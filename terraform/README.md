@@ -1,13 +1,20 @@
-# Infrastruttura lab — VM su libvirt/KVM con OpenTofu
+# Fase 1 — Provisioning delle VM (OpenTofu + libvirt)
+
+> **Fase 1 di 2.** Qui nascono le macchine; a configurarle e' [`../ansible/`](../ansible/).
+> Il quadro d'insieme e' nel [README di radice](../README.md).
+>
+> **I comandi `tofu` vanno lanciati sulla macchina che ospita libvirt.** `qemu:///system`
+> e' un socket Unix *locale*: da un'altra macchina OpenTofu parlerebbe con un hypervisor
+> diverso, non troverebbe nessuna delle risorse in stato e proporrebbe di ricrearle da zero.
 
 Provisioning dichiarativo di un piccolo lab di macchine virtuali Ubuntu su
 libvirt/KVM, tramite **OpenTofu** (compatibile Terraform) e il provider
 `dmacvicar/libvirt`. Le VM nascono già configurate via **cloud-init**: utente,
 chiave SSH, rete statica, hostname/FQDN e `/etc/hosts`.
 
-Il lab ospita due mondi di directory che convivono: un dominio **Active Directory**
-(Samba) e un server **OpenLDAP** standalone — quest'ultimo al momento parcheggiato
-(vedi la tabella delle macchine).
+Il lab e' costruito attorno a un dominio **Active Directory** (Samba AD-DC). La VM
+`ldap` di un precedente ramo di studio resta definita ma parcheggiata: il percorso
+OpenLDAP vive sul branch [`studio/openldap`](../../../tree/studio/openldap).
 
 ---
 
