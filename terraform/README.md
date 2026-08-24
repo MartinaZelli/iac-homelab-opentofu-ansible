@@ -6,7 +6,8 @@ libvirt/KVM, tramite **OpenTofu** (compatibile Terraform) e il provider
 chiave SSH, rete statica, hostname/FQDN e `/etc/hosts`.
 
 Il lab ospita due mondi di directory che convivono: un dominio **Active Directory**
-(Samba) e un server **OpenLDAP** standalone.
+(Samba) e un server **OpenLDAP** standalone — quest'ultimo al momento parcheggiato
+(vedi la tabella delle macchine).
 
 ---
 
@@ -39,22 +40,26 @@ Il lab ospita due mondi di directory che convivono: un dominio **Active Director
 
 Le VM sono definite in `locals.tf`. Stato attuale:
 
-| Chiave | Hostname | IP | Ruolo | Membro AD? | RAM | vCPU |
-|--------|----------|----|-------|------------|-----|------|
-| `dc`   | dc1      | 192.168.1.77 | Domain Controller (Samba AD) | — (è il DC) | 2048 | 2 |
-| `lb`   | menu-lb  | 192.168.1.75 | Load balancer (HAProxy) | sì | 1024 | 1 |
-| `ldap` | ldap     | 192.168.1.76 | Server OpenLDAP standalone | **no** | 1024 | 1 |
-| `app`  | menu-app   | 192.168.1.72 | App (FastAPI) | sì | 1024 | 1 |
-| `app2` | menu-app-2 | 192.168.1.74 | App (FastAPI) | sì | 1024 | 1 |
-| `db`   | menu-db    | 192.168.1.73 | Database (MySQL) | sì | 1024 | 1 |
+| Chiave | Hostname | IP | Ruolo | Membro AD? | RAM | vCPU | Stato |
+|--------|----------|----|-------|------------|-----|------|-------|
+| `dc`      | dc1        | 192.168.1.77 | Domain Controller (Samba AD) | — (è il DC) | 2048 | 2 | attiva |
+| `bastion` | bastion    | 192.168.1.78 | Bastion host | sì | 1024 | 1 | attiva |
+| `lb`      | menu-lb    | 192.168.1.75 | Load balancer (HAProxy) | sì | 1024 | 1 | attiva |
+| `app`     | menu-app   | 192.168.1.72 | App (FastAPI) | sì | 1024 | 1 | attiva |
+| `db`      | menu-db    | 192.168.1.73 | Database (MySQL) | sì | 1024 | 1 | attiva |
+| `app2`    | menu-app-2 | 192.168.1.74 | Seconda istanza dell'app (FastAPI) | sì | 1024 | 1 | **parcheggiata** |
+| `ldap`    | ldap       | 192.168.1.76 | Server OpenLDAP standalone | **no** | 1024 | 1 | **parcheggiata** |
 
-> **`app`, `app2`, `db` sono attualmente "parcheggiate"** (commentate in `locals.tf`),
-> perché l'applicazione è in fase di riscrittura. Il codice che le definisce resta
-> nel file come ricetta: per riattivarle, togli il commento e fai `tofu apply`.
+> **`app2` e `ldap` sono "parcheggiate"**: le loro voci sono commentate in `locals.tf`
+> per lasciare RAM libera sull'host. Il codice resta nel file come ricetta — per
+> riattivarle basta togliere il commento e fare `tofu apply`.
+> - `app2` serve solo quando si vuole vedere HAProxy bilanciare davvero su due backend;
+> - `ldap` è il ramo di studio OpenLDAP: dopo l'`apply` va rilanciato l'Ansible LDAP.
 
 Dimensionamento RAM: i valori sono stati scelti **misurando l'uso reale** (le VM a
-riposo usano 300–700 MB), non a stima. Con tutte e sei accese si allocano ~7 GiB,
-così stanno comode su un host da 16 GiB. Il DC usa 2 GiB a regime; per *ri-provisionare*
+riposo usano 300–700 MB), non a stima. Con le **cinque VM attive** si allocano 6 GiB
+(4 × 1 GiB + 2 GiB del DC); riattivando anche `app2` e `ldap` si arriva a 8 GiB, quindi
+si sta comodi su un host da 16 GiB. Il DC usa 2 GiB a regime; per *ri-provisionare*
 il dominio da zero serve più RAM (4 GiB) — vedi note sotto.
 
 ---
@@ -111,13 +116,14 @@ tofu apply
 ### Aggiungere / togliere una macchina dal dominio AD
 
 In `locals.tf`, nella voce della VM:
-- per **escludere** una macchina dal dominio: aggiungi `ad_member = false` (come `ldap`);
+- per **escludere** una macchina dal dominio: aggiungi `ad_member = false` (come `ldap`,
+  la cui voce è commentata ma resta l'esempio di riferimento nel file);
 - per **includerla**: lascia il default o metti `ad_member = true`.
 
-### Riattivare le VM dell'applicazione
+### Riattivare una VM parcheggiata
 
-Togli il commento dalle voci `app`, `app2`, `db` in `vms_raw`, poi `tofu apply`.
-Nasceranno con la RAM ridimensionata e la configurazione di rete corrente.
+Togli il commento dalla voce (`app2` o `ldap`) in `vms_raw`, poi `tofu apply`.
+Nascerà con la RAM ridimensionata e la configurazione di rete corrente.
 
 ---
 
@@ -183,6 +189,36 @@ che il DC sia **già acceso e funzionante** (è lui che inoltra le query pubblic
 Nel flusso incrementale (DC sempre presente) non è un problema; in un `apply` "da zero"
 con tutto insieme, accendere/provisionare prima il DC.
 
+### 7. Le VM nascono IPv4-only (scelta voluta)
+Nel `network_config` di `cloud_init.tf` ogni interfaccia ha:
+
+```yaml
+dhcp4: false          # l'IP v4 è statico, lo scriviamo noi
+dhcp6: false          # niente DHCPv6
+accept-ra: false      # NON ascoltare i Router Advertisement del router
+link-local: [ ]       # niente indirizzo link-local fe80:: sull'interfaccia
+```
+
+Il motivo: il router della LAN **annuncia IPv6** (manda dei *Router Advertisement*).
+Un'interfaccia con le impostazioni di default li ascolta e si auto-configura un
+indirizzo IPv6 via SLAAC, **in aggiunta** all'IPv4 statico che abbiamo assegnato noi.
+Il risultato è una VM con due identità di rete, di cui una che non controlliamo e che
+cambia da sola.
+
+È un problema concreto in questo lab perché tutto il resto è ragionato in IPv4: il DNS
+del dominio AD risolve nomi su indirizzi v4, `/etc/hosts` mappa v4, HAProxy e i servizi
+puntano a v4. Quando un client Linux ha entrambi i protocolli disponibili **preferisce
+IPv6** (regola di `getaddrinfo`/RFC 6724): tenta la connessione sull'indirizzo v6, che
+in questa rete non porta da nessuna parte, e si arriva a timeout intermittenti e
+risoluzioni incoerenti — bug fastidiosi perché *a volte* funziona.
+
+Disabilitare RA e link-local elimina la seconda identità alla radice: la VM ha un solo
+indirizzo, quello che le abbiamo dato. **Non** si sta "spegnendo IPv6 perché fa paura":
+si sta togliendo una configurazione automatica che entra in conflitto con una manuale.
+
+Attenzione: essendo cloud-init, vale la nota 1 — le VM già esistenti vanno **ricreate**
+per ereditare questa configurazione.
+
 ---
 
 ## Cosa NON sta nel repository (gitignore)
@@ -196,8 +232,10 @@ si referenzia solo il **percorso** della chiave pubblica via variabile.
 ## Dominio del lab
 
 - **Active Directory**: realm `AD.LAB.HOME`, dominio DNS `ad.lab.home`, DC = `dc1` (192.168.1.77)
-- **OpenLDAP**: server standalone `ldap` (192.168.1.76), dominio `lab.home` — fuori dal dominio AD
-- **Rete**: bridge `bridge0`, LAN `192.168.1.0/24`, gateway `192.168.1.1`
+- **OpenLDAP**: server standalone `ldap` (192.168.1.76), dominio `lab.home` — fuori dal dominio AD,
+  attualmente parcheggiato
+- **Rete**: bridge `bridge0`, LAN `192.168.1.0/24`, gateway `192.168.1.1` — **solo IPv4**
+  (vedi nota 7)
 
 ---
 
