@@ -1,0 +1,10 @@
+*.tfvars
+*.tfstate*
+*.tfplan
+*.terraform*
+
+# --- file degli assistenti AI: locali, non versionati ---
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json
