@@ -17,6 +17,10 @@ CLAUDE.local.md
 .claude/
 .mcp.json
 
+# --- Cache dei tool eseguiti dalla radice del monorepo ---
+# (le cache dentro le singole fasi sono nei rispettivi .gitignore)
+.ansible/
+
 # --- Sistema operativo e IDE ---
 .DS_Store
 Thumbs.db
