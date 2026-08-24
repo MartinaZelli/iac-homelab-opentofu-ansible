@@ -1,0 +1,8 @@
+---
+- name: "Configurazione Infrastruttura"
+  hosts: menu_stack
+  become: true
+  roles:
+    - costruzione_progetto
+
+#

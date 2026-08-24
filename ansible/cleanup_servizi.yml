@@ -1,0 +1,6 @@
+---
+- name: "Distruggi Infrastruttura Progetto"
+  hosts: menu_stack
+  become: true
+  roles:
+    - project_cleanup

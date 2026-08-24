@@ -1,0 +1,77 @@
+---
+# 1. INSTALLAZIONE DELLO STACK APPLICATIVO
+- name: progetto | Installa i pacchetti richiesti per Docker, Git e moduli Python
+  ansible.builtin.apt:
+    name: "{{ costruzione_progetto_pacchetti_app }}"
+    state: "{{ 'latest' if costruzione_progetto_package_update | bool else 'present' }}"
+  become: true
+
+- name: Aggiungi ubuntu al gruppo docker
+  ansible.builtin.user:
+    name: ubuntu
+    groups: docker
+    append: true
+  become: true
+  notify: Riavvia Docker
+
+# 2. CONFIGURAZIONE DEL FIREWALL UFW (Esercizio di blindatura)
+- name: progetto | Firewall - Consenti porta configurata SOLO dal server Load Balancer
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ hostvars['lb']['ansible_host'] }}"
+    port: "{{ app_config.port }}"
+    proto: tcp
+  become: true
+
+# 3. CONTROLLO DI PRONTEZZA DEL DATABASE
+- name: progetto | Attendi che la porta del database sia aperta e responsiva via rete
+  ansible.builtin.wait_for:
+    host: "{{ db_conn.host }}"
+    port: "{{ db_conn.port }}"
+    state: started
+    delay: 3
+    timeout: 60
+    msg: "Il database su {{ db_conn.host }} non è pronto dopo 60 secondi. Interrompo il deployment dell'app."
+
+# 4. DEPLOY E AVVIO DELL'APPLICAZIONE FASTAPI
+- name: progetto | Crea directory di destinazione del progetto
+  ansible.builtin.file:
+    path: "{{ destinazione }}/{{ progetto_docker }}"
+    state: directory
+    mode: '0755'
+  become: true
+
+- name: progetto | Scarica codice Git repository v2.0
+  ansible.builtin.git:
+    repo: "{{ app_config.git_repo }}"
+    dest: "{{ destinazione }}/{{ progetto_docker }}"
+    version: "{{ app_config.git_version }}"
+    force: true
+    # accept_hostkey: true
+  become: true
+
+- name: progetto | Crea il file .env di configurazione per il database remoto
+  ansible.builtin.copy:
+    dest: "{{ destinazione }}/{{ progetto_docker }}/.env"
+    content: |
+      DB_HOST={{ db_conn.host }}
+      DB_PORT={{ db_conn.port }}
+      DB_NAME={{ db_conn.name }}
+      DB_USER={{ db_conn.user }}
+      DB_PASSWORD={{ db_conn.pass }}
+      HOST_IP={{ ansible_host }}
+    mode: '0600'
+  become: true
+
+- name: progetto | Avvia e ricostruisci l'applicazione usando Docker Compose
+  community.docker.docker_compose_v2:
+    project_src: "{{ destinazione }}/{{ progetto_docker }}"
+    services:
+      - app
+      - popola-db
+    state: present
+    build: "{{ 'always' if costruzione_progetto_modalita_developer else 'policy' }}"
+    recreate: "{{ 'always' if costruzione_progetto_modalita_developer else 'auto' }}"
+  become: true
+  environment:
+    HOST_IP: "{{ ansible_host }}"

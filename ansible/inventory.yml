@@ -1,0 +1,52 @@
+﻿---
+all:
+  children:
+    app_servers:
+      hosts:
+        app:
+          ansible_host: 192.168.1.72
+        # da decommentare quando avrai della RAM
+        # app2:
+        #   ansible_host: 192.168.1.74
+    db_servers:
+      hosts:
+        db:
+          ansible_host: 192.168.1.73
+    lb_servers:
+      hosts:
+        lb:
+          ansible_host: 192.168.1.75
+    ad_clients:
+      hosts:
+        bastion:
+          ansible_host: 192.168.1.78
+        lb:
+        app:
+        db:
+        # app2: #da decommentare quando avrai della RAM,
+    domain_controllers:
+      hosts:
+        dc1:
+          ansible_host: 192.168.1.77
+      vars:
+        ansible_ssh_common_args: '-o StrictHostKeyChecking=accept-new -o ProxyJump=ubuntu@192.168.1.78'
+    menu_stack:
+      hosts:
+        lb:
+        app:
+        db:
+        # app2:  # da riattivare insieme ad app_servers
+    internal:
+      hosts:
+        lb:
+        app:
+        db:
+      vars:
+        ansible_ssh_common_args: '-o StrictHostKeyChecking=accept-new -o ProxyJump=ubuntu@192.168.1.78'
+  vars:
+    ansible_user: ubuntu
+    ansible_ssh_private_key_file: ~/.ssh/id_archvm
+    ansible_ssh_common_args: '-o StrictHostKeyChecking=accept-new'
+    ansible_python_interpreter: /usr/bin/python3
+    StrictHostKeyChecking: accept-new
+
