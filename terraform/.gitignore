@@ -1,10 +1,22 @@
-*.tfvars
-*.tfstate*
-*.tfplan
-*.terraform*
+# Cache dei provider: ~26 MB, si rigenera con `tofu init`.
+# La slash finale e' essenziale: matcha la DIRECTORY .terraform/, non il
+# file .terraform.lock.hcl (il vecchio pattern `*.terraform*` escludeva
+# per sbaglio anche quello).
+.terraform/
 
-# --- file degli assistenti AI: locali, non versionati ---
-CLAUDE.md
-CLAUDE.local.md
-.claude/
-.mcp.json
+# Stato: contiene i valori reali dell'infrastruttura (IP, MAC, chiavi).
+*.tfstate
+*.tfstate.*
+*.tfplan
+
+# Valori di input reali; l'eventuale .tfvars.example invece si versiona.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+crash.log
+crash.*.log
+
+# NOTA: .terraform.lock.hcl NON e' ignorato, ed e' voluto. Contiene versione
+# e hash crittografici del provider dmacvicar/libvirt: e' cio' che rende
+# `tofu init` riproducibile e verificato per chiunque cloni il repository.
