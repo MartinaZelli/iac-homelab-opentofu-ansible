@@ -8,6 +8,11 @@
 # Interrompi lo script al primo errore, su variabili non definite, e
 # se un comando in una pipe fallisce. Rende i problemi visibili subito.
 set -euo pipefail
+# Rende lo script indipendente dalla directory da cui viene lanciato: tutto
+# (ansible.cfg, .env, i playbook) e' relativo a QUESTA directory. Serve perche'
+# Ansible NON risale le directory padre alla ricerca di ansible.cfg: lo cerca
+# solo in $ANSIBLE_CONFIG, nella CWD, in ~/ e in /etc/ansible/.
+cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # 1. Verifica che il file .env esista
 if [ ! -f .env ]; then
