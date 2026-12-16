@@ -21,12 +21,22 @@ defaults
     timeout client  {{ lb_config.timeout_client }}
     timeout server  {{ lb_config.timeout_server }}
 
-# FRONTEND: riceve il traffico web ed è l'unico esposto
+# FRONTEND: riceve il traffico web ed è l'unico esposto.
+# Le pagine chiamano le API con percorsi relativi (/menu/...): pagine e API
+# devono stare dietro lo stesso indirizzo, e HAProxy smista per PERCORSO.
+# Stesse regole dell'Ingress del chart Helm e del proxy di sviluppo di menu_v2.0.
 frontend main_frontend
     bind *:{{ lb_config.frontend_port }}
     mode http
     option httplog
-    default_backend fastapi_backend
+    # "path" = percorso esatto, "path_beg" con la barra finale = tutto ciò che
+    # sta sotto: così un ipotetico /menuX non finisce al backend.
+    acl api path /menu /docs /openapi.json
+    acl api path_beg /menu/ /docs/
+    use_backend menu_backend if api
+    # Tutto il resto: le pagine. /health/* finisce qui e risponde 404: le sonde
+    # le usa solo HAProxy, che parla direttamente con i server.
+    default_backend menu_frontend
 
 # STATS FRONTEND: pannello di controllo
 frontend stats_frontend
@@ -37,13 +47,24 @@ frontend stats_frontend
     stats refresh 10s
     stats admin if TRUE
 
-# BACKEND FastAPI: bilancia sui server applicativi attivi
-backend fastapi_backend
+# BACKEND API: il backend FastAPI su ogni nodo applicativo.
+# /health/ready fa SELECT 1: se il database non risponde, il server esce dal
+# bilanciamento finché non torna.
+backend menu_backend
     mode http
     balance {{ lb_config.algorithm }}
-    option httpchk GET {{ lb_config.check_path }}
+    option httpchk GET /health/ready
 {% for server in groups['app_servers'] %}
-    server {{ hostvars[server]['inventory_hostname'] }} {{ hostvars[server]['ansible_host'] }}:8000 check
+    server {{ hostvars[server]['inventory_hostname'] }}-api {{ hostvars[server]['ansible_host'] }}:{{ menu_config.porta_backend }} check
+{% endfor %}
+
+# BACKEND PAGINE: nginx con i file statici su ogni nodo applicativo.
+backend menu_frontend
+    mode http
+    balance {{ lb_config.algorithm }}
+    option httpchk GET /index.html
+{% for server in groups['app_servers'] %}
+    server {{ hostvars[server]['inventory_hostname'] }}-web {{ hostvars[server]['ansible_host'] }}:{{ menu_config.porta_frontend }} check
 {% endfor %}
 
 # BACKEND MySQL: monitoraggio del database
