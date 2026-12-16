@@ -1,7 +1,7 @@
 # Fase 2 — Configurazione: Active Directory, bastion host e stack applicativo
 
 Automazione Ansible per il deployment di un'architettura a più nodi (MySQL, app
-FastAPI in Docker, load balancer HAProxy) su Ubuntu 24.04, protetta da un **bastion
+menu in Docker — backend FastAPI e frontend nginx —, load balancer HAProxy) su Ubuntu 24.04, protetta da un **bastion
 host** e integrata in un dominio **Active Directory** (Samba AD-DC): le persone
 accedono con la loro identità di dominio, i nodi interni sono raggiungibili solo
 attraverso il bastion, e il single sign-on Kerberos permette di saltare dal bastion
@@ -19,7 +19,7 @@ ai nodi senza ridigitare credenziali.
 | **Preparazione di base** | Rete IPv4-only (fix RA), prerequisito per risolvere il dominio | `base.yml` |
 | **Identità & accesso (AD)** | Domain Controller, join al dominio, login AD, SSO Kerberos, bastion | `dc.yml`, `ad.yml` |
 | **Sicurezza di rete** | Firewall: i nodi (e il DC) accettano SSH solo dal bastion; porte AD solo alla LAN | `firewall.yml` |
-| **Stack applicativo** | Deploy di MySQL, app FastAPI (Docker), HAProxy | `avvio_servizi.yml` (via `avvio_servizi.sh`) |
+| **Stack applicativo** | Deploy di MySQL, menu (backend + frontend in Docker), HAProxy | `avvio_servizi.yml` (via `avvio_servizi.sh`) |
 
 > Un **orchestratore** `site.yml` (via `site.sh`) esegue in ordine base → identità →
 > stack → firewall con un solo comando. Vedi *Procedure di avvio*.
@@ -37,7 +37,7 @@ ai nodi senza ridigitare credenziali.
 ```
    IL TUO PC                  BASTION (.78)              NODI INTERNI
   (utente AD)  --login AD-->  [ porta unica ]  --SSO-->  lb  (.75) HAProxy
-                              identita mzelli            app (.72) FastAPI/Docker
+                              identita mzelli            app (.72) menu/Docker
                                                          db  (.73) MySQL
 
                               DC / dc1 (.77)  <-- DNS + Kerberos di tutto il dominio
@@ -62,7 +62,7 @@ ai nodi senza ridigitare credenziali.
 | Domain Controller | `dc1` | .77 | Samba AD-DC, DNS + Kerberos |
 | Bastion | `bastion` | .78 | porta d'ingresso unica |
 | Load balancer | `menu-lb` | .75 | HAProxy |
-| App | `menu-app` | .72 | FastAPI/Docker |
+| App | `menu-app` | .72 | menu (backend + frontend)/Docker |
 | Database | `menu-db` | .73 | MySQL/Docker |
 | App #2 | `menu-app-2` | .74 | **parcheggiata** (RAM) |
 | LDAP | `ldap` | .76 | **parcheggiata** (ramo congelato) |
@@ -71,9 +71,11 @@ ai nodi senza ridigitare credenziali.
 
 Micro-servizi isolati, ciascuno su un nodo dedicato:
 - **`db`**: MySQL in container Docker, espone 3306 **solo** ai nodi app + lb.
-- **`app`** (+ `app2` quando attiva): app FastAPI in Docker, espone la porta app
-  **solo** al load balancer.
-- **`lb`**: HAProxy nativo, bilancia il traffico HTTP verso i nodi app; pannello stats.
+- **`app`** (+ `app2` quando attiva): due container dalle immagini pubblicate su GHCR,
+  backend (API, porta 8000) e frontend (pagine, porta 8080), raggiungibili **solo** dal
+  load balancer.
+- **`lb`**: HAProxy nativo, smista per percorso (`/menu`, `/docs`, `/openapi.json` al
+  backend, il resto al frontend) e bilancia verso i nodi app; pannello stats.
 
 I servizi si parlano tra loro **dentro** la cornice di sicurezza: le porte di servizio
 sono aperte con privilegio minimo (solo le sorgenti che servono), pur tenendo i nodi
@@ -123,7 +125,7 @@ il bastion può entrare, e Ansible sopravvive perché salta da lì.
 - **Collezioni Ansible**:
   ```bash
   ansible-galaxy collection install community.general   # ufw, debconf, blockinfile
-  ansible-galaxy collection install community.docker    # container e compose
+  ansible-galaxy collection install community.docker    # container (e rimozione del vecchio compose)
   ```
 - **Accesso SSH** (chiave Ed25519, `~/.ssh/id_archvm`) verso il bastion e — via
   ProxyJump — verso i nodi interni e il DC.
@@ -213,9 +215,14 @@ nei `group_vars/menu_stack/` e nei ruoli. Sono caricate da `.env` (**NON version
 cp .env.example .env    # poi compila i valori reali
 ```
 
-Variabili chiave: `GIT_REPO`, `GIT_VERSION`, `DB_HOST`, `DB_PORT`, `DB_IMAGE`,
-`LB_FRONTEND_PORT`, `LB_STATS_PORT`, `APP_CONFIG_PORT`. Le password e il token git stanno
-nel **Vault**, non nel `.env`.
+Variabili chiave: `DB_HOST`, `DB_PORT`, `DB_IMAGE`, `LB_FRONTEND_PORT`, `LB_STATS_PORT`.
+Le password stanno nel **Vault**, non nel `.env`.
+
+Versione, immagini e porte del menu **non** stanno nel `.env`: sono in
+`group_vars/menu_stack/vars.yml` (`menu_config`), versionate in git. Aggiornare il menu è
+una modifica dell'infrastruttura, da rivedere come le altre. `GIT_REPO`, `GIT_VERSION`,
+`LB_CHECK_PATH` e `APP_CONFIG_PORT` non servono più (il nodo non clona più il codice, le
+sonde di HAProxy sono fisse nel template): se sono ancora nel tuo `.env` vengono ignorate.
 
 > Poiché i `lookup('env', ...)` leggono l'*ambiente della shell*, i playbook dello stack
 > vanno lanciati tramite i wrapper (`avvio_servizi.sh`, `site.sh`) che fanno `source .env`.
@@ -225,7 +232,8 @@ nel **Vault**, non nel `.env`.
 ### Ansible Vault (segreti)
 
 I segreti cifrati vivono nei `group_vars/<gruppo>/vault.yml`:
-- `group_vars/menu_stack/vault.yml`: password DB (utente e root), token git.
+- `group_vars/menu_stack/vault.yml`: password DB (utente e root). Il token git
+  (`vault_git_token`) non è più usato: il nodo non clona più il repository.
 - `group_vars/ad_clients/vault.yml`: password di join al dominio AD.
 - `group_vars/domain_controllers/vault.yml`: password admin del dominio, password di `mzelli`.
 
@@ -348,8 +356,8 @@ Stats di HAProxy: `http://192.168.1.75:<LB_STATS_PORT>/stats` (es. `:8080/stats`
 | `ad_client` | join AD, ID mapping, login AD per `devops`, GSSAPI + localauth (SSO) |
 | `bastion` | config client del bastion per il salto SSO ai nodi `*.ad.lab.home` |
 | `firewall` | cornice di sicurezza: default deny + SSH solo dal bastion; porte via `firewall_service_rules` |
-| `costruzione_progetto` | stack app: Docker, MySQL, deploy FastAPI, HAProxy (+ porte di servizio dello stack) |
-| `project_cleanup` | rimozione dello stack applicativo |
+| `costruzione_progetto` | stack app: Docker, MySQL, migrazioni + backend + frontend del menu, HAProxy (+ porte di servizio dello stack) |
+| `project_cleanup` | rimozione dello stack applicativo (container, regole UFW, eventuale vecchio deploy compose) |
 
 ### Utility
 
@@ -370,7 +378,7 @@ stale e la connessione riparte. Uso: `ansible-playbook reset_host_keys.yml -e ta
 Il firewall ha **una sola fonte di verità per tipo di regola**:
 - Il ruolo `firewall` possiede la **cornice**: SSH-solo-dal-bastion, default deny, enable,
   e il *meccanismo* per aprire porte extra (`firewall_service_rules`).
-- Le **porte dello stack app** (3306 dai nodi app, porta app dal solo lb, 80/stats di
+- Le **porte dello stack app** (3306 dai nodi app, 8000 e 8080 dal solo lb, 80/stats di
   HAProxy) restano nel ruolo `costruzione_progetto`, accanto al servizio che le usa.
 - Le **porte del DC** (AD) sono dichiarate come *dato* in `group_vars/domain_controllers/`
   e applicate dal ruolo `firewall` via `firewall_service_rules`.
@@ -399,6 +407,94 @@ La config di HAProxy è generata da **un unico template** (`haproxy.cfg.j2`). Il
 `validate: haproxy -c`: se la config è invalida, non viene applicata e HAProxy non viene
 riavviato con un file rotto. Idempotente per costruzione.
 
+### Il menu: due immagini, migrazioni, instradamento per percorso
+
+Da menu v1.3.0 frontend e backend sono **due applicazioni con due immagini**, pubblicate
+insieme su GHCR con lo stesso tag a ogni release (il tag della release, con la `v`):
+
+| Container | Immagine | Porta | Cosa serve |
+|---|---|---|---|
+| `menu_backend` | `ghcr.io/martinazelli/menu:v1.3.0` | 8000 | API `/menu/*`, `/docs`, `/openapi.json`, sonde `/health/*` |
+| `menu_frontend` | `ghcr.io/martinazelli/menu-frontend:v1.3.0` | 8080 | le pagine (`index.html`, `piatti.html`, ...) |
+| `menu_migrazioni` | come il backend | — | usa e getta: `python3 -m src.migrazioni`, poi sparisce |
+
+Cosa cambia rispetto a prima, e perché:
+
+| Prima | Ora | Perché |
+|---|---|---|
+| `git clone` + `docker compose build` sul nodo | `docker_container` con l'immagine pubblicata | niente codice, niente build, niente token git sul nodo; la stessa immagine testata dal workflow di release |
+| versione = branch in `GIT_VERSION` (`.env`) | versione = `menu_config.versione` in git | un branch si muove da solo, un tag no: il nodo esegue esattamente ciò che è scritto nel repo |
+| `popola_db.py` (servizio `popola-db`) | migrazioni Alembic | `popola_db.py` **cancella** i piatti aggiunti dall'interfaccia e svuota i menù salvati a ogni run; le migrazioni aggiungono solo ciò che manca e rilanciate non fanno niente |
+| una porta, `LB_CHECK_PATH=/piatti.html` | due backend HAProxy, sonde fisse | il backend non serve più le pagine: `/piatti.html` sulla 8000 risponde 404 |
+
+**Le migrazioni girano prima del backend**, con `detach: false`: il task aspetta la fine
+del container e **fallisce se il comando fallisce**. In quel caso il play si ferma e il
+backend resta quello di prima, invece di partire su uno schema che non ha le colonne
+nuove. Il task risulta `changed` solo se è stata applicata almeno una migrazione: al
+secondo run è `ok`. Le migrazioni **adottano** il database creato da `popola_db.py`
+(0001 crea solo le tabelle mancanti, 0003–0005 aggiungono colonne e tabelle solo se
+mancano, 0002 e 0006 inseriscono solo i dati mancanti).
+
+**HAProxy smista per percorso.** Le pagine chiamano le API con percorsi relativi
+(`/menu/...`), quindi pagine e API devono stare dietro lo stesso indirizzo:
+
+```text
+frontend main_frontend
+    acl api path /menu /docs /openapi.json      # percorso esatto
+    acl api path_beg /menu/ /docs/              # tutto ciò che sta sotto (non /menuX)
+    use_backend menu_backend if api             # sonda: GET /health/ready (tocca il DB)
+    default_backend menu_frontend               # sonda: GET /index.html
+```
+
+`/health/*` cade sul frontend e risponde 404: le sonde le usa solo HAProxy, che parla
+direttamente con i server. Se il database cade, `/health/ready` risponde 503 e HAProxy
+toglie il backend dal bilanciamento (le pagine restano su); quando torna, lo rimette.
+Sono le stesse regole dell'Ingress del chart Helm di menu_v2.0 e del suo proxy di
+sviluppo: cambiarne una significa cambiarle tutte.
+
+**Stesse restrizioni del cluster.** Backend come utente 1000, frontend come 101 (l'utente
+dell'immagine nginx-unprivileged), root filesystem in sola lettura (`/tmp` in tmpfs per
+nginx), nessuna capability, `no-new-privileges`. Le porte sono legate all'IP del nodo,
+non a `0.0.0.0`, come faceva `HOST_IP` con compose.
+
+### Aggiornare dal vecchio deploy compose (una volta sola)
+
+Sul nodo `app` gira ancora il container di compose (`/opt/progetto`), che occupa la porta
+8000. Il ruolo lo trova e lo toglie da solo (`docker compose down` + cancellazione della
+cartella, che conteneva anche il `.env` con la password del DB), poi lancia migrazioni,
+backend e frontend. Basta quindi:
+
+```bash
+./avvio_servizi.sh                 # oppure ./site.sh
+```
+
+Prima del run: la release **v1.3.0** di menu_v2.0 deve esistere e il pacchetto GHCR
+`menu-frontend` deve essere pubblico (GHCR crea i pacchetti nuovi come privati: senza,
+il pull fallisce). Durante il passaggio il sito resta giù per qualche secondo, tra lo
+stop del vecchio container e l'avvio del nuovo.
+
+Per aggiornare in seguito: cambiare `menu_config.versione` e rilanciare. Docker ricrea i
+container perché l'immagine è diversa; le migrazioni applicano solo ciò che manca.
+
+Verifica:
+
+```bash
+curl -s  http://192.168.1.75:<LB_FRONTEND_PORT>/menu/elenco-piatti | head -c 200   # API
+curl -sI http://192.168.1.75:<LB_FRONTEND_PORT>/piatti.html | head -1             # pagine: 200
+curl -sI http://192.168.1.75:<LB_FRONTEND_PORT>/health/ready | head -1            # 404
+ssh menu-app.ad.lab.home 'sudo docker ps --format "{{.Names}} {{.Ports}}"'
+# stats: menu_backend e menu_frontend verdi
+```
+
+Provato in locale prima della PR, con Docker al posto dei nodi: database creato da
+`feature/implementazioni` con `popola_db.py`, un piatto aggiunto e un menù salvato
+dall'interfaccia, vecchio stack compose acceso sulla 8000; poi i task veri del ruolo
+(senza apt/ufw/wait_for) e HAProxy 2.8 con il template renderizzato. Migrazioni
+0001 → 0006, compose rimosso, piatto e 14 pasti salvati ancora presenti, pagine e API
+200 da HAProxy, `/health/*` 404, backend `DOWN` a database spento e di nuovo `UP` alla
+ripartenza. Secondo run: `changed=0`. Migrazioni con password sbagliata: task fallito,
+backend non toccato.
+
 ---
 
 ## Struttura del progetto
@@ -426,7 +522,7 @@ riavviato con un file rotto. Idempotente per costruzione.
 │   └── lb.yml, app.yml, db.yml   # login AD disabilitato (nodi-servizio)
 ├── roles/
 │   ├── base_system/  domain_controller/  ad_client/  bastion/  firewall/
-│   ├── costruzione_progetto/     # templates/haproxy.cfg.j2, ecc.
+│   ├── costruzione_progetto/     # tasks/contenitori.yml (menu), templates/haproxy.cfg.j2, ecc.
 │   └── project_cleanup/
 └── docs/                   # runbook (bastion, AD) e riferimenti LDAP
 ```

@@ -11,7 +11,7 @@ Il progetto è in **due fasi**, ed è questo il suo punto: `terraform/` fa *nasc
 ```mermaid
 flowchart LR
     TF["<b>terraform/</b><br/>OpenTofu + libvirt"] -->|"7 VM vuote<br/>IP, MAC, rete, cloud-init"| ANS["<b>ansible/</b><br/>7 ruoli"]
-    ANS -->|"dominio AD, join, SSO<br/>firewall, MySQL, FastAPI, HAProxy"| OUT["infrastruttura<br/>funzionante"]
+    ANS -->|"dominio AD, join, SSO<br/>firewall, MySQL, menu, HAProxy"| OUT["infrastruttura<br/>funzionante"]
 ```
 
 ---
@@ -31,7 +31,7 @@ flowchart LR
     PC["<b>Il tuo PC</b><br/><i>utente di dominio</i>"]
     B["<b>bastion</b> · .78<br/><i>unica porta SSH</i>"]
     LB["<b>menu-lb</b> · .75<br/>HAProxy"]
-    APP["<b>menu-app</b> · .72<br/>FastAPI / Docker"]
+    APP["<b>menu-app</b> · .72<br/>menu backend + frontend / Docker"]
     DB["<b>menu-db</b> · .73<br/>MySQL / Docker"]
     DC["<b>dc1</b> · .77<br/>Samba AD-DC<br/><i>DNS + Kerberos</i>"]
 
@@ -97,7 +97,7 @@ Le quattro idee che tengono insieme il lab:
 | Domain Controller | `dc1` | .77 | Samba AD-DC: DNS + Kerberos di tutto il dominio |
 | Bastion | `bastion` | .78 | porta d'ingresso unica |
 | Load balancer | `menu-lb` | .75 | HAProxy nativo |
-| App | `menu-app` | .72 | FastAPI in Docker |
+| App | `menu-app` | .72 | menu in Docker (backend FastAPI + frontend nginx) |
 | Database | `menu-db` | .73 | MySQL in Docker |
 | App #2 | `menu-app-2` | .74 | parcheggiata (RAM) — il backend HAProxy la include in automatico |
 
