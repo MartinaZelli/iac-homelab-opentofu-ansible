@@ -1,0 +1,82 @@
+---
+# Le immagini arrivano gia' costruite da GHCR (pubbliche: nessun docker login).
+# Ordine voluto: prima le migrazioni, poi il backend, che legge le colonne nuove.
+
+# Le variabili DB_* servono a migrazioni e backend: definite una volta sola.
+- name: contenitori | Variabili di connessione al database
+  ansible.builtin.set_fact:
+    costruzione_progetto_env_db:
+      DB_HOST: "{{ db_conn.host }}"
+      DB_PORT: "{{ db_conn.port | string }}"
+      DB_NAME: "{{ db_conn.name }}"
+      DB_USER: "{{ db_conn.user }}"
+      DB_PASSWORD: "{{ db_conn.pass }}"
+      # Se manca una variabile il processo esce, invece di usare un default sbagliato.
+      DB_STRICT: "true"
+  no_log: true
+
+# Container usa e getta dall'immagine del backend. Con detach: false il task
+# aspetta la fine e FALLISCE se il comando esce con errore: in quel caso il
+# backend non viene aggiornato. Le migrazioni aggiungono solo cio' che manca e
+# non cancellano nulla (al contrario di popola_db.py, che cancellava i piatti
+# aggiunti e i menu salvati); rilanciate non fanno niente.
+- name: contenitori | Migrazioni del database (Alembic)
+  community.docker.docker_container:
+    name: menu_migrazioni
+    image: "{{ menu_config.immagine_backend }}:{{ menu_config.versione }}"
+    command: ["python3", "-m", "src.migrazioni"]
+    detach: false
+    cleanup: true
+    pull: "{{ 'always' if costruzione_progetto_modalita_developer | bool else 'missing' }}"
+    env: "{{ costruzione_progetto_env_db }}"
+  become: true
+  register: costruzione_progetto_migrazioni
+  # Changed solo se e' stata applicata almeno una migrazione: rilanciato su un
+  # database aggiornato il task resta "ok", come ci si aspetta da Ansible.
+  changed_when: "'Running upgrade' in (costruzione_progetto_migrazioni.container | default({})).get('Output', '')"
+
+- name: contenitori | Mostra l'esito delle migrazioni
+  ansible.builtin.debug:
+    msg: "{{ costruzione_progetto_output_migrazioni | split('\n') | select('search', 'Running upgrade|revisione') | list }}"
+  vars:
+    costruzione_progetto_output_migrazioni: "{{ (costruzione_progetto_migrazioni.container | default({})).get('Output', '') }}"
+
+# Backend: solo API (/menu, /docs, /openapi.json) e sonde /health/*.
+# Stesse restrizioni del chart Helm: utente non root (1000), filesystem in sola
+# lettura, nessuna capability, nessuna escalation di privilegi.
+- name: contenitori | Avvia il backend
+  community.docker.docker_container:
+    name: menu_backend
+    image: "{{ menu_config.immagine_backend }}:{{ menu_config.versione }}"
+    state: started
+    restart_policy: always
+    pull: "{{ 'always' if costruzione_progetto_modalita_developer | bool else 'missing' }}"
+    recreate: "{{ costruzione_progetto_modalita_developer | bool }}"
+    env: "{{ costruzione_progetto_env_db }}"
+    # Legata all'IP del nodo e non a 0.0.0.0, come faceva HOST_IP con compose.
+    published_ports:
+      - "{{ ansible_host }}:{{ menu_config.porta_backend }}:{{ menu_config.porta_backend }}"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opts: ["no-new-privileges:true"]
+  become: true
+
+# Frontend: le pagine, servite da nginx non privilegiato (utente 101 dell'immagine).
+# nginx scrive solo in /tmp (pid, file temporanei): un tmpfs basta.
+- name: contenitori | Avvia il frontend
+  community.docker.docker_container:
+    name: menu_frontend
+    image: "{{ menu_config.immagine_frontend }}:{{ menu_config.versione }}"
+    state: started
+    restart_policy: always
+    pull: "{{ 'always' if costruzione_progetto_modalita_developer | bool else 'missing' }}"
+    recreate: "{{ costruzione_progetto_modalita_developer | bool }}"
+    published_ports:
+      - "{{ ansible_host }}:{{ menu_config.porta_frontend }}:{{ menu_config.porta_frontend }}"
+    user: "101:101"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opts: ["no-new-privileges:true"]
+  become: true

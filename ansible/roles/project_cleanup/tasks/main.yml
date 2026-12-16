@@ -1,37 +1,53 @@
 ---
-# 1. Pulizia Applicazione (FastAPI)
-- name: Cleanup | Verifica esistenza cartella progetto
-  ansible.builtin.stat:
-    path: "{{ destinazione }}/{{ progetto_docker }}"
-  register: project_cleanup_proj_dir
+# 1. Pulizia Applicazione (backend, frontend e migrazioni)
+- name: Cleanup | Rimuovi i container del menu
+  community.docker.docker_container:
+    name: "{{ item }}"
+    state: absent
+  become: true
+  loop:
+    - menu_backend
+    - menu_frontend
+    # di norma non esiste (il modulo lo rimuove a fine esecuzione, anche se
+    # fallisce): e' qui per sicurezza, se un run si e' interrotto a meta'
+    - menu_migrazioni
   when: inventory_hostname in groups['app_servers']
 
-- name: Cleanup | Rimuovi stack Docker Compose
+# Il vecchio deploy con docker compose (codice clonato in /opt/progetto), per i
+# nodi che non sono mai passati alle immagini pubblicate.
+- name: Cleanup | Verifica esistenza del vecchio deploy docker compose
+  ansible.builtin.stat:
+    path: "{{ destinazione }}/{{ progetto_docker }}/docker-compose.yml"
+  register: project_cleanup_compose_vecchio
+  when: inventory_hostname in groups['app_servers']
+
+- name: Cleanup | Rimuovi il vecchio stack Docker Compose
   community.docker.docker_compose_v2:
     project_src: "{{ destinazione }}/{{ progetto_docker }}"
     state: absent
   become: true
   when:
     - inventory_hostname in groups['app_servers']
-    - project_cleanup_proj_dir.stat.exists
+    - project_cleanup_compose_vecchio.stat.exists
 
-- name: Cleanup | Rimuovi directory progetto
+- name: Cleanup | Rimuovi la cartella del vecchio deploy
   ansible.builtin.file:
     path: "{{ destinazione }}/{{ progetto_docker }}"
     state: absent
   become: true
-  when:
-    - inventory_hostname in groups['app_servers']
-    - project_cleanup_proj_dir.stat.exists
+  when: inventory_hostname in groups['app_servers']
 
-- name: Cleanup | Rimuovi regola UFW porta applicazione
+- name: Cleanup | Rimuovi le regole UFW di backend e frontend
   community.general.ufw:
     rule: allow
     from_ip: "{{ hostvars['lb']['ansible_host'] }}"
-    port: "{{ app_config.port }}"
+    port: "{{ item | string }}"
     proto: tcp
     delete: true
   become: true
+  loop:
+    - "{{ menu_config.porta_backend }}"
+    - "{{ menu_config.porta_frontend }}"
   when: inventory_hostname in groups['app_servers']
 
 # 2. Pulizia Database

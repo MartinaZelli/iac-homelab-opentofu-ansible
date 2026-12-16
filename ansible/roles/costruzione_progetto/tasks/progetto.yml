@@ -1,6 +1,6 @@
 ---
-# 1. INSTALLAZIONE DELLO STACK APPLICATIVO
-- name: progetto | Installa i pacchetti richiesti per Docker, Git e moduli Python
+# 1. INSTALLAZIONE DI DOCKER
+- name: progetto | Installa Docker e la libreria Python per i moduli community.docker
   ansible.builtin.apt:
     name: "{{ costruzione_progetto_pacchetti_app }}"
     state: "{{ 'latest' if costruzione_progetto_package_update | bool else 'present' }}"
@@ -14,14 +14,24 @@
   become: true
   notify: Riavvia Docker
 
-# 2. CONFIGURAZIONE DEL FIREWALL UFW (Esercizio di blindatura)
-- name: progetto | Firewall - Consenti porta configurata SOLO dal server Load Balancer
+- name: progetto | Assicura che Docker sia avviato e abilitato al boot
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+  become: true
+
+# 2. FIREWALL UFW: backend e frontend raggiungibili SOLO dal load balancer
+- name: progetto | Firewall - Consenti backend e frontend solo dal Load Balancer
   community.general.ufw:
     rule: allow
     from_ip: "{{ hostvars['lb']['ansible_host'] }}"
-    port: "{{ app_config.port }}"
+    port: "{{ item | string }}"
     proto: tcp
   become: true
+  loop:
+    - "{{ menu_config.porta_backend }}"
+    - "{{ menu_config.porta_frontend }}"
 
 # 3. CONTROLLO DI PRONTEZZA DEL DATABASE
 - name: progetto | Attendi che la porta del database sia aperta e responsiva via rete
@@ -33,45 +43,30 @@
     timeout: 60
     msg: "Il database su {{ db_conn.host }} non è pronto dopo 60 secondi. Interrompo il deployment dell'app."
 
-# 4. DEPLOY E AVVIO DELL'APPLICAZIONE FASTAPI
-- name: progetto | Crea directory di destinazione del progetto
-  ansible.builtin.file:
-    path: "{{ destinazione }}/{{ progetto_docker }}"
-    state: directory
-    mode: '0755'
-  become: true
+# 4. RIMOZIONE DEL VECCHIO DEPLOY CON DOCKER COMPOSE
+# Fino all'immagine unica il nodo clonava il codice in /opt/progetto e lanciava
+# compose. Il suo container occupa la porta 8000: va tolto prima di avviare il
+# backend nuovo. Su un nodo nuovo la cartella non esiste e i task vengono saltati.
+- name: progetto | Verifica se esiste il vecchio deploy con docker compose
+  ansible.builtin.stat:
+    path: "{{ destinazione }}/{{ progetto_docker }}/docker-compose.yml"
+  register: costruzione_progetto_compose_vecchio
 
-- name: progetto | Scarica codice Git repository v2.0
-  ansible.builtin.git:
-    repo: "{{ app_config.git_repo }}"
-    dest: "{{ destinazione }}/{{ progetto_docker }}"
-    version: "{{ app_config.git_version }}"
-    force: true
-    # accept_hostkey: true
-  become: true
-
-- name: progetto | Crea il file .env di configurazione per il database remoto
-  ansible.builtin.copy:
-    dest: "{{ destinazione }}/{{ progetto_docker }}/.env"
-    content: |
-      DB_HOST={{ db_conn.host }}
-      DB_PORT={{ db_conn.port }}
-      DB_NAME={{ db_conn.name }}
-      DB_USER={{ db_conn.user }}
-      DB_PASSWORD={{ db_conn.pass }}
-      HOST_IP={{ ansible_host }}
-    mode: '0600'
-  become: true
-
-- name: progetto | Avvia e ricostruisci l'applicazione usando Docker Compose
+- name: progetto | Ferma e rimuovi il vecchio stack docker compose
   community.docker.docker_compose_v2:
     project_src: "{{ destinazione }}/{{ progetto_docker }}"
-    services:
-      - app
-      - popola-db
-    state: present
-    build: "{{ 'always' if costruzione_progetto_modalita_developer else 'policy' }}"
-    recreate: "{{ 'always' if costruzione_progetto_modalita_developer else 'auto' }}"
+    state: absent
   become: true
-  environment:
-    HOST_IP: "{{ ansible_host }}"
+  when: costruzione_progetto_compose_vecchio.stat.exists
+
+# Contiene anche il .env con la password del database: non deve restare sul nodo.
+- name: progetto | Rimuovi la cartella del vecchio deploy
+  ansible.builtin.file:
+    path: "{{ destinazione }}/{{ progetto_docker }}"
+    state: absent
+  become: true
+  when: costruzione_progetto_compose_vecchio.stat.exists
+
+# 5. MIGRAZIONI E AVVIO DEI CONTAINER
+- name: progetto | Migrazioni, backend e frontend
+  ansible.builtin.include_tasks: contenitori.yml

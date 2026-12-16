@@ -2,6 +2,8 @@
 # Configurazione dello stack applicativo "menu" (lb + app + db).
 # Condivisa tra i ruoli costruzione_progetto (deploy) e project_cleanup (rimozione).
 
+# Cartella del vecchio deploy con docker compose (fino all'immagine unica):
+# servono solo per rimuoverlo, il deploy attuale non clona piu' il codice.
 progetto_docker: "progetto"
 destinazione: "/opt"
 
@@ -18,7 +20,6 @@ db_conn:
 lb_config:
   frontend_port: "{{ lookup('env', 'LB_FRONTEND_PORT') }}"
   stats_port: "{{ lookup('env', 'LB_STATS_PORT') }}"
-  check_path: "{{ lookup('env', 'LB_CHECK_PATH') }}"
   stats_uri: /stats
   maxconn: 20000
   timeout_connect: 5000
@@ -26,7 +27,14 @@ lb_config:
   timeout_server: 50000
   algorithm: roundrobin
 
-app_config:
-  git_repo: "https://{{ vault_git_token }}@{{ lookup('env', 'GIT_REPO') }}"
-  git_version: "{{ lookup('env', 'GIT_VERSION') | default('main', true) }}"
-  port: "{{ lookup('env', 'APP_CONFIG_PORT') | default('8000', true) }}"
+# Il menu sono due immagini pubblicate su GHCR a ogni release di menu_v2.0,
+# sempre con lo stesso tag (il tag della release, con la "v"): backend (API) e
+# frontend (pagine). La versione sta qui, in git, e non nel .env: cambiarla e'
+# una modifica dell'infrastruttura da rivedere come le altre.
+menu_config:
+  versione: "v1.3.0"
+  immagine_backend: "ghcr.io/martinazelli/menu"
+  immagine_frontend: "ghcr.io/martinazelli/menu-frontend"
+  # Porte fisse: sono quelle su cui ascoltano i processi dentro le immagini.
+  porta_backend: 8000
+  porta_frontend: 8080
